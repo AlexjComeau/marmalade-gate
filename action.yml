@@ -25,7 +25,7 @@ inputs:
     required: false
     default: "true"
   version:
-    description: The marmalade-ai version to install (default the latest).
+    description: The marmalade-ai version to install, 0.15.0 or later (default the latest).
     required: false
   github-token:
     description: The token used to post the comment.
@@ -51,7 +51,7 @@ runs:
       shell: bash
       env:
         VERSION: ${{ inputs.version }}
-      run: python -m pip install --quiet "marmalade-ai${VERSION:+==$VERSION}"
+      run: python -m pip install --quiet --no-cache-dir "marmalade-ai${VERSION:+==$VERSION}" "marmalade-ai>=0.15.0"
 
     - name: Run the gate
       id: gate
@@ -69,16 +69,17 @@ runs:
         marmalade "${args[@]}"
         code=$?
         set -e
-        echo "markdown=$md" >> "$GITHUB_OUTPUT"
-        if [ "$code" -ne 0 ] && [ "$code" -ne 2 ]; then
-          echo "::error::marmalade gate stopped (exit $code). The log above says why."
-          exit "$code"
+        # Exit 2 is a regression only when the gate wrote its result; a usage mistake also exits 2 and writes nothing.
+        if [ ! -f "$md" ] || { [ "$code" -ne 0 ] && [ "$code" -ne 2 ]; }; then
+          echo "::error::marmalade gate stopped (exit $code) without a result. The log above says why."
+          exit 1
         fi
-        [ -f "$md" ] && cat "$md" >> "$GITHUB_STEP_SUMMARY"
+        echo "markdown=$md" >> "$GITHUB_OUTPUT"
+        cat "$md" >> "$GITHUB_STEP_SUMMARY"
         if [ "$code" -eq 2 ]; then echo "passed=false" >> "$GITHUB_OUTPUT"; else echo "passed=true" >> "$GITHUB_OUTPUT"; fi
 
     - name: Comment on the pull request
-      if: inputs.comment == 'true' && github.event.pull_request.number
+      if: inputs.comment == 'true' && github.event.pull_request.number && steps.gate.outputs.markdown
       shell: bash
       env:
         GH_TOKEN: ${{ inputs.github-token }}
